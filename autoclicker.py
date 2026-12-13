@@ -1,13 +1,15 @@
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
 import html
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 import sqlite3
 import threading
 from urllib.parse import parse_qs, urlparse
 import webbrowser
+import psycopg2
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATABASE_URL = os.environ.get("DATABASE_URL")
 DB_PATH = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "users.db"))
 DB_LOCK = threading.Lock()
 
@@ -521,40 +523,62 @@ HOME_HTML = r"""<!doctype html>
 
 
 def init_db():
+    if DATABASE_URL:
+        with psycopg2.connect(DATABASE_URL) as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS users (
+                        id SERIAL PRIMARY KEY,
+                        email TEXT UNIQUE NOT NULL,
+                        password TEXT NOT NULL,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+            conn.commit()
+        return
+
     db_dir = os.path.dirname(os.path.abspath(DB_PATH))
     os.makedirs(db_dir, exist_ok=True)
     with DB_LOCK:
         conn = sqlite3.connect(DB_PATH, timeout=10)
         try:
-            conn.execute(
-                """
+            conn.execute("""
                 CREATE TABLE IF NOT EXISTS users (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     email TEXT UNIQUE NOT NULL,
                     password TEXT NOT NULL,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
-                """
-            )
+            """)
             conn.commit()
         finally:
             conn.close()
 
 
 def save_credential(email, password):
+    if DATABASE_URL:
+        with psycopg2.connect(DATABASE_URL) as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO users (email, password, updated_at)
+                    VALUES (%s, %s, CURRENT_TIMESTAMP)
+                    ON CONFLICT (email) DO UPDATE SET
+                        password = EXCLUDED.password,
+                        updated_at = CURRENT_TIMESTAMP
+                """, (email, password))
+            conn.commit()
+        return
+
     with DB_LOCK:
         conn = sqlite3.connect(DB_PATH, timeout=10)
         try:
-            conn.execute(
-                """
+            conn.execute("""
                 INSERT INTO users (email, password, updated_at)
                 VALUES (?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(email) DO UPDATE SET
                     password = excluded.password,
                     updated_at = CURRENT_TIMESTAMP
-                """,
-                (email, password),
-            )
+            """, (email, password))
             conn.commit()
         finally:
             conn.close()
