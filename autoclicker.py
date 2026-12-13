@@ -1,13 +1,15 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
 import html
-import json
 import os
+import sqlite3
+import threading
 from urllib.parse import parse_qs, urlparse
-
+import webbrowser
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CREDENTIALS_FILE = os.path.join(BASE_DIR, "saved_credentials.json")
+DB_PATH = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "users.db"))
+DB_LOCK = threading.Lock()
 
 FAVICON_SVG = """
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
@@ -518,28 +520,44 @@ HOME_HTML = r"""<!doctype html>
 """.replace("__FAVICON_DATA__", FAVICON_DATA)
 
 
-def save_credential(email, password):
-    items = []
-    if os.path.exists(CREDENTIALS_FILE):
+def init_db():
+    db_dir = os.path.dirname(os.path.abspath(DB_PATH))
+    os.makedirs(db_dir, exist_ok=True)
+    with DB_LOCK:
+        conn = sqlite3.connect(DB_PATH, timeout=10)
         try:
-            with open(CREDENTIALS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, list):
-                    items = data
-        except (OSError, json.JSONDecodeError):
-            items = []
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    email TEXT UNIQUE NOT NULL,
+                    password TEXT NOT NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
-    updated = False
-    for item in items:
-        if item.get("email") == email:
-            item["password"] = password
-            updated = True
-            break
-    if not updated:
-        items.append({"email": email, "password": password})
 
-    with open(CREDENTIALS_FILE, "w", encoding="utf-8") as f:
-        json.dump(items, f, ensure_ascii=False, indent=2)
+def save_credential(email, password):
+    with DB_LOCK:
+        conn = sqlite3.connect(DB_PATH, timeout=10)
+        try:
+            conn.execute(
+                """
+                INSERT INTO users (email, password, updated_at)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(email) DO UPDATE SET
+                    password = excluded.password,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (email, password),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def render_login_html(error_message=""):
@@ -1061,9 +1079,10 @@ class TrangDemo(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    tren_render = os.environ.get("RENDER") == "true"   # Render tự đặt biến này
+    init_db()
+    tren_render = os.environ.get("RENDER") == "true"
     host = "0.0.0.0" if tren_render else "127.0.0.1"
-    port = int(os.environ.get("PORT", 8000))           # Render cấp cổng qua PORT
+    port = int(os.environ.get("PORT", 8000))
 
     server = ThreadingHTTPServer((host, port), TrangDemo)
     print(f"Đang chạy tại {host}:{port} — nhấn Ctrl+C để dừng.", flush=True)
