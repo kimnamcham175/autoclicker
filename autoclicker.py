@@ -4,7 +4,6 @@ import html
 import json
 import os
 from urllib.parse import parse_qs, urlparse
-import webbrowser
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1062,7 +1061,19 @@ class TrangDemo(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    dia_chi = "http://127.0.0.1:8000"
-    print(f"Đang chạy tại {dia_chi} — nhấn Ctrl+C để dừng.")
-    webbrowser.open(dia_chi)
-    HTTPServer(("127.0.0.1", 8000), TrangDemo).serve_forever()
+    tren_render = os.environ.get("RENDER") == "true"   # Render tự đặt biến này
+    host = "0.0.0.0" if tren_render else "127.0.0.1"
+    port = int(os.environ.get("PORT", 8000))           # Render cấp cổng qua PORT
+
+    server = ThreadingHTTPServer((host, port), TrangDemo)
+    print(f"Đang chạy tại {host}:{port} — nhấn Ctrl+C để dừng.", flush=True)
+
+    if not tren_render:
+        webbrowser.open(f"http://127.0.0.1:{port}")
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
